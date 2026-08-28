@@ -16,6 +16,7 @@ Codeunit 7001130 ControlInformes
         Contratos: Page "Lista Contratos x Empresa";
         Anticipos: Page "Ingresos Anticipados";
         Conta: Page "MovContabilidad";
+        ContaCompleta: Page "MovContabilidadAll";
         Panrorama: Page "PanoramaBy";
         Saldo: Page "Saldo Interempresas Det";
         Out: OutStream;
@@ -101,6 +102,11 @@ Codeunit 7001130 ControlInformes
                                             begin
                                                 Clear(Conta);
                                                 Conta.ExportExcel(Filtros, Informe.Id, Destinatario, out, RecReftemp, Primero);
+                                            end;
+                                        Informes::"Estadisticas Contabilidad Completas":
+                                            begin
+                                                Clear(ContaCompleta);
+                                                ContaCompleta.ExportExcel(Filtros, Informe.Id, Destinatario, out, RecReftemp, Primero);
                                             end;
                                         Informes::Tablas:
                                             begin
@@ -1596,6 +1602,7 @@ Codeunit 7001130 ControlInformes
     end;
 
     procedure CreateTenantWebServiceFilterFromRecordRef(var TenantWebServiceFilter: Record "Tenant Web Service Filter"; var RecordRef: RecordRef; TenantWebServiceRecordId: RecordID)
+
     begin
         TenantWebServiceFilter.SetRange(TenantWebServiceID, TenantWebServiceRecordId);
         TenantWebServiceFilter.DeleteAll();
@@ -2111,5 +2118,608 @@ Codeunit 7001130 ControlInformes
         exit(true)
     end;
 
+    procedure WrapJsonDataset(Desde: Date; Hasta: Date; JsonArray: JsonArray): JsonObject
+    var
+        JsonObj: JsonObject;
+    begin
+        Clear(JsonObj);
+        JsonObj.Add('Desde', Format(Desde, 0, 9));
+        JsonObj.Add('Hasta', Format(Hasta, 0, 9));
+        JsonObj.Add('value', JsonArray);
+        exit(JsonObj);
+    end;
 
+    procedure PyHastaFechaSinLimite(): Date
+    begin
+        exit(DMY2Date(31, 12, 9999));
+    end;
+
+    procedure PyCalcFechaFiltro(Formula: DateFormula; EsLimiteHasta: Boolean): Date
+    var
+        DF: DateFormula;
+        FormulaText: Text;
+    begin
+        if Formula = DF then
+            if EsLimiteHasta then
+                exit(PyHastaFechaSinLimite())
+            else
+                exit(0D);
+        FormulaText := UpperCase(DelChr(Format(Formula), '=', ' <>'));
+        if FormulaText = '99A' then
+            exit(PyHastaFechaSinLimite());
+        exit(CalcDate(Formula, WorkDate()));
+    end;
+
+    procedure RecordRefToJsonObject(RecRefSource: RecordRef): JsonObject
+    var
+        JsonObj: JsonObject;
+        FieldRef: FieldRef;
+        i: Integer;
+    begin
+        for i := 1 to RecRefSource.FieldCount do begin
+            FieldRef := RecRefSource.FieldIndex(i);
+            if FieldRef.Active then
+                AddFieldRefToJsonObject(JsonObj, ExternalizeName(FieldRef.Name), FieldRef);
+        end;
+        exit(JsonObj);
+    end;
+
+    local procedure AddFieldRefToJsonObject(var JsonObj: JsonObject; FieldName: Text; FieldRef: FieldRef)
+    var
+        FieldValue: Variant;
+        BoolValue: Boolean;
+        IntValue: Integer;
+        DecValue: Decimal;
+        DateValue: Date;
+    begin
+        FieldValue := FieldRef.Value;
+        case FieldRef.Type of
+            FieldType::Boolean:
+                begin
+                    BoolValue := FieldValue;
+                    JsonObj.Add(FieldName, BoolValue);
+                end;
+            FieldType::Integer:
+                begin
+                    IntValue := FieldValue;
+                    JsonObj.Add(FieldName, IntValue);
+                end;
+            FieldType::Decimal:
+                begin
+                    DecValue := FieldValue;
+                    JsonObj.Add(FieldName, DecValue);
+                end;
+            FieldType::Date:
+                begin
+                    DateValue := FieldValue;
+                    if DateValue <> 0D then
+                        JsonObj.Add(FieldName, Format(DateValue, 0, 9))
+                    else
+                        JsonObj.Add(FieldName, '');
+                end;
+            FieldType::DateTime:
+                JsonObj.Add(FieldName, Format(FieldValue, 0, 9));
+            FieldType::Time:
+                JsonObj.Add(FieldName, Format(FieldValue));
+            FieldType::Option:
+                JsonObj.Add(FieldName, FieldRef.GetEnumValueNameFromOrdinalValue(FieldValue));
+            FieldType::Blob, FieldType::Media, FieldType::MediaSet:
+                ;
+            else
+                JsonObj.Add(FieldName, Format(FieldValue));
+        end;
+    end;
+
+    procedure AddVariantToJsonObject(var JsonObj: JsonObject; FieldName: Text; Valor: Variant; FieldT: FieldType)
+    var
+        BoolValue: Boolean;
+        IntValue: Integer;
+        DecValue: Decimal;
+        DateValue: Date;
+    begin
+        if FieldName = '' then
+            exit;
+        case FieldT of
+            FieldType::Boolean:
+                begin
+                    BoolValue := Valor;
+                    JsonObj.Add(FieldName, BoolValue);
+                end;
+            FieldType::Integer:
+                begin
+                    IntValue := Valor;
+                    JsonObj.Add(FieldName, IntValue);
+                end;
+            FieldType::Decimal:
+                begin
+                    DecValue := Valor;
+                    JsonObj.Add(FieldName, DecValue);
+                end;
+            FieldType::Date:
+                begin
+                    if Valor.IsDate then
+                        DateValue := Valor
+                    else
+                        DateValue := 0D;
+                    if DateValue <> 0D then
+                        JsonObj.Add(FieldName, Format(DateValue, 0, 9))
+                    else
+                        JsonObj.Add(FieldName, '');
+                end;
+            FieldType::DateTime, FieldType::Time:
+                JsonObj.Add(FieldName, Format(Valor, 0, 9));
+            else
+                JsonObj.Add(FieldName, Format(Valor));
+        end;
+    end;
+
+    [ServiceEnabled]
+    procedure procesarInforme(JsonText: Text): Text
+    var
+        JsonObj: JsonObject;
+        JsonToken: JsonToken;
+        JsonResult: JsonObject;
+        FechaTexto: Text;
+        Desde: Date;
+        Hasta: Date;
+        TipoInforme: Text;
+        JsonTextResult: Text;
+        IdInforme: Integer;
+        Contratos: Page "Lista Contratos x Empresa";
+        Anticipos: Page "Ingresos Anticipados";
+        Conta: Page "MovContabilidad";
+        ContaCompleta: Page "MovContabilidadAll";
+        Panrorama: Page "PanoramaBy";
+        Saldo: Page "Saldo Interempresas Det";
+        CurrentSchedName: Text;
+    begin
+        If (JsonText = '') or not JsonObj.ReadFrom(JsonText) then
+            Error('JSON inválido o vacío');
+        if not JsonObj.Get('Desde', JsonToken) then
+            Error('Desde no encontrado');
+        FechaTexto := JsonToken.AsValue().AsText();
+        if not Evaluate(Desde, FechaTexto) then
+            Error('Desde no válido');
+        if not JsonObj.Get('Hasta', JsonToken) then
+            Error('Hasta no encontrado');
+        FechaTexto := JsonToken.AsValue().AsText();
+        if not Evaluate(Hasta, FechaTexto) then
+            Error('Hasta no válido');
+        if not JsonObj.Get('TipoInforme', JsonToken) then
+            Error('TipoInforme no encontrado');
+        TipoInforme := JsonToken.AsValue().AsText();
+        IdInforme := 0;
+        if JsonObj.Get('IdInforme', JsonToken) then
+            if not Evaluate(IdInforme, JsonToken.AsValue().AsText()) then
+                IdInforme := 0;
+        if JsonObj.Get('CurrentSchedName', JsonToken) then
+            CurrentSchedName := JsonToken.AsValue().AsText();
+        case TipoInforme Of
+            'Contratos x Empresa':
+                begin
+                    Clear(Contratos);
+                    JsonResult := Contratos.ProcesarJson(Desde, Hasta);
+                end;
+            'Ingresos Anticipados':
+                begin
+                    Clear(Anticipos);
+                    JsonResult := Anticipos.ProcesarJson(Desde, Hasta);
+                end;
+            'Estadisticas Contabilidad':
+                begin
+                    Clear(Conta);
+                    JsonResult := Conta.ProcesarJsonInforme(IdInforme, Desde, Hasta);
+                end;
+            'Estadisticas Contabilidad Completas':
+                begin
+                    Clear(ContaCompleta);
+                    JsonResult := ContaCompleta.ProcesarJsonInforme(IdInforme, Desde, Hasta);
+                end;
+            'Tablas':
+                begin
+                    //JsonResult := ProcesarJsontABLAS(Desde,Hasta);
+                end;
+            'Web Service':
+                begin
+
+                    //JsonResult := ProcesarJsonWebService(Desde,Hasta);
+
+                end;
+            'Informes Financieros':
+                begin
+                    Clear(Panrorama);
+                    JsonResult := Panrorama.ProcesarJson(Desde, Hasta, CurrentSchedName);
+
+                end;
+            'Saldo InterEmpresas':
+                begin
+                    Clear(Saldo);
+                    JsonResult := Saldo.ProcesarJson(Desde, Hasta);
+                end;
+
+        end;
+        JsonResult.WriteTo(JsonTextResult);
+        exit(JsonTextResult);
+    end;
+
+    // --- API InformesPy (OData, web service «Informes») ---
+
+    [ServiceEnabled]
+    procedure listarTiposInforme(): Text
+    var
+        JsonArray: JsonArray;
+        JsonObj: JsonObject;
+        JsonText: Text;
+    begin
+        Clear(JsonArray);
+        PyAddTipoInforme(JsonArray, 0, Informes::"Contratos x Empresa");
+        PyAddTipoInforme(JsonArray, 1, Informes::"Estadisticas Contabilidad");
+        PyAddTipoInforme(JsonArray, 2, Informes::Tablas);
+        PyAddTipoInforme(JsonArray, 3, Informes::"Web Service");
+        PyAddTipoInforme(JsonArray, 4, Informes::"Informes Financieros");
+        PyAddTipoInforme(JsonArray, 5, Informes::"Saldo InterEmpresas");
+        PyAddTipoInforme(JsonArray, 6, Informes::"Ingresos Anticipados");
+        PyAddTipoInforme(JsonArray, 7, Informes::"Estadisticas Contabilidad Completas");
+        Clear(JsonObj);
+        JsonObj.Add('value', JsonArray);
+        JsonObj.WriteTo(JsonText);
+        exit(JsonText);
+    end;
+
+    [ServiceEnabled]
+    procedure listarFuncionesColumna(): Text
+    var
+        JsonArray: JsonArray;
+        JsonObj: JsonObject;
+        JsonText: Text;
+    begin
+        Clear(JsonArray);
+        PyAddFuncionColumna(JsonArray, 0, Funciones::" ");
+        PyAddFuncionColumna(JsonArray, 1, Funciones::Importe);
+        PyAddFuncionColumna(JsonArray, 2, Funciones::Vendedor);
+        PyAddFuncionColumna(JsonArray, 3, Funciones::GetTotImp);
+        PyAddFuncionColumna(JsonArray, 4, Funciones::ImporteIva);
+        PyAddFuncionColumna(JsonArray, 5, Funciones::GetImpBorFac);
+        PyAddFuncionColumna(JsonArray, 6, Funciones::GetImpBorAbo);
+        PyAddFuncionColumna(JsonArray, 7, Funciones::GetImpFac);
+        PyAddFuncionColumna(JsonArray, 8, Funciones::GetImpAbo);
+        PyAddFuncionColumna(JsonArray, 9, Funciones::GetTotCont);
+        PyAddFuncionColumna(JsonArray, 10, Funciones::Cliente_Proveedor);
+        PyAddFuncionColumna(JsonArray, 11, Funciones::"Año");
+        PyAddFuncionColumna(JsonArray, 12, Funciones::"Mes");
+        PyAddFuncionColumna(JsonArray, 13, Funciones::"Semana");
+        PyAddFuncionColumna(JsonArray, 14, Funciones::Diferencia);
+        PyAddFuncionColumna(JsonArray, 15, Funciones::GetTotContNew);
+        PyAddFuncionColumna(JsonArray, 16, Funciones::Columna);
+        PyAddFuncionColumna(JsonArray, 17, Funciones::"Diferencia 485");
+        PyAddFuncionColumna(JsonArray, 18, Funciones::Cadena);
+        PyAddFuncionColumna(JsonArray, 19, Funciones::HiperVinculo);
+        PyAddFuncionColumna(JsonArray, 20, Funciones::Cliente);
+        PyAddFuncionColumna(JsonArray, 21, Funciones::Proveedor);
+        PyAddFuncionColumna(JsonArray, 22, Funciones::Enlace);
+        Clear(JsonObj);
+        JsonObj.Add('value', JsonArray);
+        JsonObj.WriteTo(JsonText);
+        exit(JsonText);
+    end;
+
+    [ServiceEnabled]
+    procedure listarInformes(): Text
+    var
+        Informe: Record Informes;
+        JsonArray: JsonArray;
+        JsonObj: JsonObject;
+        JsonText: Text;
+    begin
+        Clear(JsonArray);
+        if Informe.FindSet() then
+            repeat
+                JsonArray.Add(PyInformeToJsonSummary(Informe));
+            until Informe.Next() = 0;
+        Clear(JsonObj);
+        JsonObj.Add('value', JsonArray);
+        JsonObj.WriteTo(JsonText);
+        exit(JsonText);
+    end;
+
+    [ServiceEnabled]
+    procedure obtenerConfigInforme(JsonText: Text): Text
+    var
+        Request: JsonObject;
+        Token: JsonToken;
+        IdInforme: Integer;
+        Informe: Record Informes;
+        JsonObj: JsonObject;
+        JsonTextResult: Text;
+    begin
+        if (JsonText = '') or not Request.ReadFrom(JsonText) then
+            Error('JSON inválido o vacío');
+        if not Request.Get('Id', Token) then
+            if not Request.Get('IdInforme', Token) then
+                Error('Id o IdInforme no encontrado');
+        if not Evaluate(IdInforme, Token.AsValue().AsText()) then
+            Error('Id de informe no válido');
+        if not Informe.Get(IdInforme) then
+            Error('Informe %1 no encontrado', IdInforme);
+        JsonObj := PyInformeConfigToJson(Informe);
+        JsonObj.WriteTo(JsonTextResult);
+        exit(JsonTextResult);
+    end;
+
+    [ServiceEnabled]
+    procedure obtenerPlantillaInforme(JsonText: Text): Text
+    var
+        Request: JsonObject;
+        Token: JsonToken;
+        IdInforme: Integer;
+        Informe: Record Informes;
+        JsonObj: JsonObject;
+        JsonTextResult: Text;
+        UrlPlantilla: Text;
+        PlantillaBase64: Text;
+    begin
+        if (JsonText = '') or not Request.ReadFrom(JsonText) then
+            Error('JSON inválido o vacío');
+        if not Request.Get('Id', Token) then
+            if not Request.Get('IdInforme', Token) then
+                Error('Id o IdInforme no encontrado');
+        if not Evaluate(IdInforme, Token.AsValue().AsText()) then
+            Error('Id de informe no válido');
+        if not Informe.Get(IdInforme) then
+            Error('Informe %1 no encontrado', IdInforme);
+        Informe.CalcFields("Plantilla Excel");
+        Clear(JsonObj);
+        JsonObj.Add('id', IdInforme);
+        JsonObj.Add('tienePlantilla', Informe."Plantilla Excel".HasValue or (Informe."Url Plantilla" <> ''));
+        if Informe."Plantilla Excel".HasValue or (Informe."Url Plantilla" <> '') then begin
+            UrlPlantillaInstream(UrlPlantilla, Informe, PlantillaBase64, false);
+            JsonObj.Add('plantillaFileName', 'Plantilla' + Format(Informe.Id) + '.xlsx');
+            JsonObj.Add('plantillaBase64', PlantillaBase64);
+        end else begin
+            JsonObj.Add('plantillaFileName', '');
+            JsonObj.Add('plantillaBase64', '');
+        end;
+        JsonObj.WriteTo(JsonTextResult);
+        exit(JsonTextResult);
+    end;
+
+    local procedure PyAddTipoInforme(var JsonArray: JsonArray; Ordinal: Integer; Tipo: Enum Informes)
+    var
+        JsonObj: JsonObject;
+    begin
+        Clear(JsonObj);
+        JsonObj.Add('ordinal', Ordinal);
+        JsonObj.Add('nombre', Format(Tipo));
+        JsonArray.Add(JsonObj);
+    end;
+
+    local procedure PyAddFuncionColumna(var JsonArray: JsonArray; Ordinal: Integer; Funcion: Enum Funciones)
+    var
+        JsonObj: JsonObject;
+        Nombre: Text;
+    begin
+        Nombre := Format(Funcion);
+        if Nombre = '------' then
+            Nombre := '';
+        Clear(JsonObj);
+        JsonObj.Add('ordinal', Ordinal);
+        JsonObj.Add('nombre', Nombre);
+        JsonArray.Add(JsonObj);
+    end;
+
+    local procedure PyInformeToJsonSummary(var Informe: Record Informes): JsonObject
+    var
+        JsonObj: JsonObject;
+    begin
+        Clear(JsonObj);
+        JsonObj.Add('id', Informe.Id);
+        JsonObj.Add('descripcion', Informe.Descripcion);
+        JsonObj.Add('tipoInforme', Format(Informe.Informe));
+        JsonObj.Add('orientacion', Format(Informe.Orientación));
+        JsonObj.Add('formatoJson', Informe."Formato Json");
+        JsonObj.Add('urlPlantilla', Informe."Url Plantilla");
+        JsonObj.Add('earliestStartDateTime', Format(Informe."Earliest Start Date/Time", 0, 9));
+        JsonObj.Add('expirationDateTime', Format(Informe."Expiration Date/Time", 0, 9));
+        JsonObj.Add('fechaProxEjecucion', Format(Informe."Fecha Próx. Ejecución", 0, 9));
+        JsonObj.Add('fechaUltEjecucion', Format(Informe."Fecha Últ. Ejecución", 0, 9));
+        JsonObj.Add('ejecutandose', Informe.Ejecutandose);
+        JsonObj.Add('bcc', Informe.Bcc);
+        JsonObj.Add('soloBcc', Informe."Solo Bcc");
+        JsonObj.Add('tipoObjeto', Informe."Tipo Objeto");
+        JsonObj.Add('idObjeto', Informe."Id Objeto");
+        exit(JsonObj);
+    end;
+
+    local procedure PyInformeConfigToJson(var Informe: Record Informes): JsonObject
+    var
+        JsonObj: JsonObject;
+        Columnas: JsonArray;
+        Filtros: JsonArray;
+        Destinatarios: JsonArray;
+        Empresas: JsonArray;
+        Periodos: JsonArray;
+    begin
+        JsonObj := PyInformeToJsonSummary(Informe);
+        Informe.CalcFields("Plantilla Excel");
+        JsonObj.Add('tienePlantilla', Informe."Plantilla Excel".HasValue or (Informe."Url Plantilla" <> ''));
+        JsonObj.Add('periodicidad', Format(Informe.Periodicidad));
+        JsonObj.Add('startingTime', Format(Informe."Starting Time"));
+        JsonObj.Add('endingTime', Format(Informe."Ending Time"));
+        JsonObj.Add('minutesBetweenRuns', Informe."No. of Minutes between Runs");
+        JsonObj.Add('runOnMonday', Informe."Run on Mondays");
+        JsonObj.Add('runOnTuesday', Informe."Run on Tuesdays");
+        JsonObj.Add('runOnWednesday', Informe."Run on Wednesdays");
+        JsonObj.Add('runOnThursday', Informe."Run on Thursdays");
+        JsonObj.Add('runOnFriday', Informe."Run on Fridays");
+        JsonObj.Add('runOnSaturday', Informe."Run on Saturdays");
+        JsonObj.Add('runOnSunday', Informe."Run on Sundays");
+        JsonObj.Add('crearTarea', Informe."Crear Tarea");
+        JsonObj.Add('descripcionTarea', Informe."Descripcion Tarea");
+        JsonObj.Add('campoTarea', Informe."Campo Tarea");
+        JsonObj.Add('descripcionAmpliada', Informe.GetDescripcionAmpliada());
+        Columnas := PyColumnasToJson(Informe.Id);
+        Filtros := PyFiltrosToJson(Informe.Id);
+        Destinatarios := PyDestinatariosToJson(Informe.Id);
+        Empresas := PyEmpresasToJson(Informe.Id);
+        Periodos := PyPeriodosToJson(Informe.Id);
+        JsonObj.Add('columnas', Columnas);
+        JsonObj.Add('filtros', Filtros);
+        JsonObj.Add('destinatarios', Destinatarios);
+        JsonObj.Add('empresas', Empresas);
+        JsonObj.Add('periodos', Periodos);
+        exit(JsonObj);
+    end;
+
+    local procedure PyColumnasToJson(IdInforme: Integer): JsonArray
+    var
+        Columna: Record "Columnas Informes";
+        Formato: Record "Formato Columnas";
+        JsonArray: JsonArray;
+        JsonObj: JsonObject;
+        FormatoObj: JsonObject;
+        FuncionNombre: Text;
+    begin
+        Clear(JsonArray);
+        Columna.SetRange(Id, IdInforme);
+        if Columna.FindSet() then
+            repeat
+                Clear(JsonObj);
+                JsonObj.Add('idCampo', Columna.Id_campo);
+                JsonObj.Add('campo', Columna.Campo);
+                JsonObj.Add('titulo', Columna.Titulo);
+                JsonObj.Add('orden', Columna.Orden);
+                JsonObj.Add('include', Columna.Include);
+                FuncionNombre := Format(Columna.Funcion);
+                if FuncionNombre = '------' then
+                    FuncionNombre := '';
+                JsonObj.Add('funcion', FuncionNombre);
+                JsonObj.Add('fieldName', Columna."Field Name");
+                JsonObj.Add('table', Columna.Table);
+                JsonObj.Add('anchoColumna', Columna."Ancho Columna");
+                JsonObj.Add('formatoColumna', Columna."Formato Columna");
+                JsonObj.Add('letra', Columna.Letra);
+                if Formato.Get(Columna.Id, Columna.Id_campo, false) then begin
+                    FormatoObj := PyFormatoToJson(Formato);
+                    JsonObj.Add('formato', FormatoObj);
+                end;
+                JsonArray.Add(JsonObj);
+            until Columna.Next() = 0;
+        exit(JsonArray);
+    end;
+
+    local procedure PyFormatoToJson(var Formato: Record "Formato Columnas"): JsonObject
+    var
+        JsonObj: JsonObject;
+    begin
+        Clear(JsonObj);
+        JsonObj.Add('bold', Formato.Bold);
+        JsonObj.Add('italic', Formato.Italic);
+        JsonObj.Add('underline', Formato.Underline);
+        JsonObj.Add('doubleUnderline', Formato."Double Underline");
+        JsonObj.Add('formatoColumna', Formato."Formato Columna");
+        JsonObj.Add('fuente', Formato.Fuente);
+        JsonObj.Add('tamano', Formato.Tamaño);
+        JsonObj.Add('colorFuente', Formato."Color Fuente");
+        JsonObj.Add('colorFondo', Formato."Color Fondo");
+        JsonObj.Add('insertarVinculo', Formato."Insertar Vínculo");
+        JsonObj.Add('tablaHipervinculo', Formato."Tabla Hipervínculo");
+        JsonObj.Add('campoHipervinculo', Formato."Campo Hipervínculo");
+        JsonObj.Add('campoRelacion', Formato."Campo Relación");
+        JsonObj.Add('nombreCampoRelacion', Formato."Nombre Campo Relación");
+        exit(JsonObj);
+    end;
+
+    local procedure PyFiltrosToJson(IdInforme: Integer): JsonArray
+    var
+        Filtro: Record "Filtros Informes";
+        JsonArray: JsonArray;
+        JsonObj: JsonObject;
+    begin
+        Clear(JsonArray);
+        Filtro.SetRange(Id, IdInforme);
+        if Filtro.FindSet() then
+            repeat
+                Clear(JsonObj);
+                JsonObj.Add('campo', Filtro.Campo);
+                JsonObj.Add('valor', Filtro.Valor);
+                JsonObj.Add('desde', Format(Filtro.Desde));
+                JsonObj.Add('hasta', Format(Filtro.Hasta));
+                JsonObj.Add('fechaCierre', Filtro."Fecha Cierre");
+                JsonArray.Add(JsonObj);
+            until Filtro.Next() = 0;
+        exit(JsonArray);
+    end;
+
+    local procedure PyDestinatariosToJson(IdInforme: Integer): JsonArray
+    var
+        Destinatario: Record "Destinatarios Informes";
+        JsonArray: JsonArray;
+        JsonObj: JsonObject;
+    begin
+        Clear(JsonArray);
+        Destinatario.SetRange(Id, IdInforme);
+        if Destinatario.FindSet() then
+            repeat
+                Clear(JsonObj);
+                JsonObj.Add('empleado', Destinatario.Empleado);
+                JsonObj.Add('email', Destinatario."e-mail");
+                JsonObj.Add('campoDestinatario', Destinatario."Campo Destinatario");
+                JsonObj.Add('valor', Destinatario.Valor);
+                JsonObj.Add('nombreInforme', Destinatario."Nombre Informe");
+                JsonObj.Add('noEnviar', Destinatario."No enviar");
+                JsonObj.Add('nombreEmpleado', Destinatario."Nombre Empleado");
+                JsonArray.Add(JsonObj);
+            until Destinatario.Next() = 0;
+        exit(JsonArray);
+    end;
+
+    local procedure PyEmpresasToJson(IdInforme: Integer): JsonArray
+    var
+        Empresa: Record "Empresas Informes";
+        JsonArray: JsonArray;
+        JsonObj: JsonObject;
+    begin
+        Clear(JsonArray);
+        Empresa.SetRange(Id, IdInforme);
+        if Empresa.FindSet() then
+            repeat
+                Clear(JsonObj);
+                JsonObj.Add('empresa', Empresa.Empresa);
+                JsonObj.Add('hojaExcel', Empresa.HojaExcel);
+                JsonObj.Add('hojasSeparadas', Empresa."Hojas Separadas");
+                JsonObj.Add('columnaExcel', Empresa."Columna Excel");
+                JsonObj.Add('incluir', Empresa.Incluir);
+                JsonArray.Add(JsonObj);
+            until Empresa.Next() = 0;
+        exit(JsonArray);
+    end;
+
+    local procedure PyPeriodosToJson(IdInforme: Integer): JsonArray
+    var
+        Periodo: Record "Periodos Informes";
+        JsonArray: JsonArray;
+        JsonObj: JsonObject;
+    begin
+        Clear(JsonArray);
+        Periodo.SetRange(Id, IdInforme);
+        if Periodo.FindSet() then
+            repeat
+                Clear(JsonObj);
+                JsonObj.Add('periodo', Periodo.Periodo);
+                JsonObj.Add('campo', Periodo.Campo);
+                JsonObj.Add('titulo', Periodo.Titulo);
+                JsonObj.Add('fieldName', Periodo."Field Name");
+                JsonObj.Add('desde', Format(Periodo.Desde));
+                JsonObj.Add('hasta', Format(Periodo.Hasta));
+                JsonObj.Add('semana', Periodo.Semana);
+                JsonObj.Add('campo2', Periodo.Campo2);
+                JsonObj.Add('titulo2', Periodo.Titulo2);
+                JsonObj.Add('fieldName2', Periodo."Field Name2");
+                JsonObj.Add('desde2', Format(Periodo.Desde2));
+                JsonObj.Add('hasta2', Format(Periodo.Hasta2));
+                JsonObj.Add('semana2', Periodo.Semana2);
+                JsonArray.Add(JsonObj);
+            until Periodo.Next() = 0;
+        exit(JsonArray);
+    end;
 }

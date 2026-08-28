@@ -7,6 +7,7 @@ enum 7001190 Informes
     value(4; "Informes Financieros") { }
     value(5; "Saldo InterEmpresas") { }
     value(6; "Ingresos Anticipados") { }
+    value(7; "Estadisticas Contabilidad Completas") { }
 }
 enum 7001191 Funciones
 {

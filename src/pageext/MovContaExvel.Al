@@ -44,6 +44,8 @@ pageextension 93001 MovContaExt extends "MovContabilidad"
         TempBlob: Codeunit "Temp Blob";
         Base64Convert: Codeunit "Base64 Convert";
         PlantillaBase64: Text;
+        GlEntry: Record "G/L Entry";
+
     begin
 
         TempExcelBuffer.Reset();
@@ -84,6 +86,7 @@ pageextension 93001 MovContaExt extends "MovContabilidad"
                     FieldRef.SetFilter(Filtros.Valor);
                     EnterCell(TempExcelBuffer, Row, 1, FieldRef.Caption, true, false, false, false, '', TempExcelBuffer."Cell Type"::Text, '', 0, '', '');
                     EnterCell(TempExcelBuffer, Row, 2, Filtros.Valor, false, false, false, false, '', TempExcelBuffer."Cell Type"::Text, '', 0, '', '');
+
                 end;
             until Filtros.Next() = 0;
         Row += 1;
@@ -424,6 +427,149 @@ pageextension 93001 MovContaExt extends "MovContabilidad"
 
 
 
+    end;
+
+    procedure ProcesarJson(Desde: Date; Hasta: Date): JsonObject
+    begin
+        exit(ProcesarJsonInforme(0, Desde, Hasta));
+    end;
+
+    procedure ProcesarJsonInforme(IdInforme: Integer; Desde: Date; Hasta: Date): JsonObject
+    var
+        JsonArray: JsonArray;
+        JsonRow: JsonObject;
+        RecRefSource: RecordRef;
+        Control: Codeunit ControlInformes;
+        Informes: Record Informes;
+        Filtros: Record "Filtros Informes";
+        Campos: Record "Columnas Informes";
+        RecRefLocal: RecordRef;
+        FieldRef: FieldRef;
+        DF: DateFormula;
+        DesdeFecha: Date;
+        HastaFecha: Date;
+        Campo: Integer;
+        Valor: Variant;
+        FieldT: FieldType;
+        JsonKey: Text;
+    begin
+        if IdInforme = 0 then begin
+            procesar(true, Desde, Hasta);
+            Clear(JsonArray);
+            If Rec.FindSet() then
+                repeat
+                    RecRefSource.GetTable(Rec);
+                    JsonArray.Add(Control.RecordRefToJsonObject(RecRefSource));
+                until Rec.Next() = 0;
+            exit(Control.WrapJsonDataset(Desde, Hasta, JsonArray));
+        end;
+
+        Clear(JsonArray);
+        Informes.Get(IdInforme);
+        RecRefLocal.Open(17, true);
+        RecReftemp.Open(17, true);
+
+        Filtros.SetRange(Id, IdInforme);
+        If Filtros.FindSet() then
+            repeat
+                DesdeFecha := Control.PyCalcFechaFiltro(Filtros.Desde, false);
+                HastaFecha := Control.PyCalcFechaFiltro(Filtros.Hasta, true);
+                If Filtros."Fecha Cierre" then HastaFecha := ClosingDate(HastaFecha);
+                FieldRef := RecReftemp.Field(Filtros.Campo);
+                if (Filtros.Desde <> DF) or (Filtros.Hasta <> DF) then
+                    FieldRef.SetRange(DesdeFecha, HastaFecha)
+                else
+                    FieldRef.SetFilter(Filtros.Valor);
+            until Filtros.Next() = 0;
+
+        Campos.SetRange(Id, IdInforme);
+        Campos.SetRange(Include, true);
+
+        procesar(true, Desde, Hasta);
+        RecReftemp.DeleteAll();
+        If Rec.FindSet() then
+            repeat
+                RecRefLocal.GetTable(Rec);
+                for Campo := 1 to RecRefLocal.FieldCount do begin
+                    If RecRefLocal.FieldIndex(Campo).Active then begin
+                        FieldRef := RecRefLocal.FieldIndex(Campo);
+                        RecReftemp.FieldIndex(Campo).Value := FieldRef.Value;
+                    end;
+                end;
+                RecReftemp.Insert();
+            until Rec.Next() = 0;
+
+        if RecReftemp.FindSet() then
+            repeat
+                Clear(JsonRow);
+                if Campos.FindSet() then
+                    repeat
+                        PyValorColumnaInforme(Campos, Valor, FieldT);
+                        JsonKey := Campos.Titulo;
+                        if JsonKey = '' then
+                            JsonKey := Campos."Field Name";
+                        if JsonKey = '' then
+                            JsonKey := Format(Campos.Orden);
+                        Control.AddVariantToJsonObject(JsonRow, JsonKey, Valor, FieldT);
+                    until Campos.Next() = 0;
+                JsonArray.Add(JsonRow);
+            until RecReftemp.Next() = 0;
+
+        RecRefLocal.Close();
+        exit(Control.WrapJsonDataset(Desde, Hasta, JsonArray));
+    end;
+
+    local procedure PyValorColumnaInforme(var Campos: Record "Columnas Informes"; var Valor: Variant; var FieldT: FieldType)
+    var
+        Control: Codeunit ControlInformes;
+    begin
+        If Campos.Campo <> 0 then begin
+            FieldT := RecReftemp.Field(Campos.Campo).Type;
+            Valor := DevuelveCampo(Campos.Campo);
+        end else begin
+            FieldT := FieldType::Text;
+            case Campos.Funcion of
+                Funciones::Cliente_Proveedor:
+                    begin
+                        FieldT := FieldType::Text;
+                        Valor := Cliente_Proveedor(
+                            RecReftemp.Field(Rec.FieldNo("Source No.")).Value,
+                            RecReftemp.Field(Rec.FieldNo("Periodo de Pago")).Value,
+                            RecReftemp.Field(Rec.FieldNo("Source Type")).Value);
+                    end;
+                Funciones::Cadena:
+                    begin
+                        FieldT := FieldType::Text;
+                        Valor := Cadena(
+                            RecReftemp.Field(Rec.FieldNo("Source No.")).Value,
+                            RecReftemp.Field(Rec.FieldNo("Periodo de Pago")).Value);
+                    end;
+                Funciones::Vendedor:
+                    begin
+                        FieldT := FieldType::Text;
+                        Valor := Vendedor(
+                            RecReftemp.Field(Rec.FieldNo("Salesperson Code")).Value,
+                            RecReftemp.Field(Rec.FieldNo("Periodo de Pago")).Value);
+                    end;
+                Funciones::"Año":
+                    begin
+                        FieldT := FieldType::Integer;
+                        Valor := Date2DMY(RecReftemp.Field(Campos.Campo).Value, 3);
+                    end;
+                Funciones::"Mes":
+                    begin
+                        FieldT := FieldType::Integer;
+                        Valor := Date2DMY(RecReftemp.Field(Campos.Campo).Value, 2);
+                    end;
+                Funciones::"Semana":
+                    begin
+                        FieldT := FieldType::Integer;
+                        Valor := Control.Semana(RecReftemp.Field(Campos.Campo).Value);
+                    end;
+                else
+                    Valor := '';
+            end;
+        end;
     end;
 
     var

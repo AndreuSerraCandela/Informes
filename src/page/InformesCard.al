@@ -368,6 +368,34 @@ page 7001195 "Informes Card"
                     Rec.Modify();
                 end;
             }
+            //Exportar Plantilla
+            action("Exportar Plantilla")
+            {
+                ApplicationArea = All;
+                Image = Excel;
+                trigger OnAction()
+                var
+                    Control: Codeunit ControlInformes;
+                    UrlPlantilla: Text;
+                    PlantillaBase64: Text;
+                    TempBlob: Codeunit "Temp Blob";
+                    OutStr: OutStream;
+                    InStr: InStream;
+                    Base64Convert: Codeunit "Base64 Convert";
+                    FileName: Text;
+                begin
+                    Rec.CalcFields("Plantilla Excel");
+                    if not Rec."Plantilla Excel".HasValue and (Rec."Url Plantilla" = '') then
+                        Error('No hay plantilla excel para exportar');
+
+                    Control.UrlPlantillaInstream(UrlPlantilla, Rec, PlantillaBase64, false);
+                    TempBlob.CreateOutStream(OutStr);
+                    Base64Convert.FromBase64(PlantillaBase64, OutStr);
+                    TempBlob.CreateInStream(InStr);
+                    FileName := 'Plantilla' + Format(Rec.Id) + '.xlsx';
+                    DownloadFromStream(InStr, 'Export', '', 'Excel Files (*.xls)|*.xls;*.xlsx', FileName);
+                end;
+            }
             action("Crear un Nuevo Informe")
             {
                 ApplicationArea = All;

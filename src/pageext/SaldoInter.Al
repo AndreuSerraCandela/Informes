@@ -486,6 +486,25 @@ pageextension 93004 SaldoInterExt extends "Saldo Interempresas Det"
 
     end;
 
+    procedure ProcesarJson(Desde: Date; Hasta: Date): JsonObject
+    var
+        JsonArray: JsonArray;
+        RecRefSource: RecordRef;
+        Control: Codeunit ControlInformes;
+        FiltroFecha: Text;
+    begin
+        Rec.SetRange("Filtro Fecha", Desde, Hasta);
+        FiltroFecha := Rec.GetFilter("Filtro Fecha");
+        Calcular(true, CompanyName, FiltroFecha);
+        Clear(JsonArray);
+        If Rec.FindSet() then
+            repeat
+                RecRefSource.GetTable(Rec);
+                JsonArray.Add(Control.RecordRefToJsonObject(RecRefSource));
+            until Rec.Next() = 0;
+        exit(Control.WrapJsonDataset(Desde, Hasta, JsonArray));
+    end;
+
     var
         RecReftemp: RecordRef;
         ScheduleName: Text;

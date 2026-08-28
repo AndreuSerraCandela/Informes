@@ -528,6 +528,22 @@ pageextension 93000 ContratosExt extends "Lista Contratos x Empresa"
 
     end;
 
+    procedure ProcesarJson(Desde: Date; Hasta: Date): JsonObject
+    var
+        JsonArray: JsonArray;
+        RecRefSource: RecordRef;
+        Control: Codeunit ControlInformes;
+    begin
+        procesar(true, Desde, Hasta);
+        Clear(JsonArray);
+        If Rec.FindSet() then
+            repeat
+                RecRefSource.GetTable(Rec);
+                JsonArray.Add(Control.RecordRefToJsonObject(RecRefSource));
+            until Rec.Next() = 0;
+        exit(Control.WrapJsonDataset(Desde, Hasta, JsonArray));
+    end;
+
     var
         RecReftemp: RecordRef;
         gUrlPlantilla: Text;

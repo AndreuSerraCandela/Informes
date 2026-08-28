@@ -526,6 +526,32 @@ pageextension 93003 PanoramaExt extends "PanoramaBY"
 
     end;
 
+    procedure ProcesarJson(Desde: Date; Hasta: Date; CurrentSchedName: text): JsonObject
+    var
+        JsonArray: JsonArray;
+        RecRefSource: RecordRef;
+        Control: Codeunit ControlInformes;
+        PeriodType: Enum "Analysis Period Type";
+        DateFilter: Text;
+        Esquema: Code[10];
+    begin
+        Esquema := CurrentSchedName;
+        SetAccSchedName(Esquema);
+        PeriodType := PeriodType::Year;
+        FindPeriod(Rec, '', PeriodType);
+        Rec.SetRange("Date Filter", Desde, Hasta);
+        DateFilter := Rec.GetFilter(Rec."Date Filter");
+        SetDatefilter(DateFilter);
+        Calcular(CompanyName, Desde, Hasta, Esquema);
+        Clear(JsonArray);
+        If Rec.FindSet() then
+            repeat
+                RecRefSource.GetTable(Rec);
+                JsonArray.Add(Control.RecordRefToJsonObject(RecRefSource));
+            until Rec.Next() = 0;
+        exit(Control.WrapJsonDataset(Desde, Hasta, JsonArray));
+    end;
+
     var
         RecReftemp: RecordRef;
         ScheduleName: Text;
