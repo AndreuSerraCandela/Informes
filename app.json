@@ -5,7 +5,7 @@
     "brief": "",
     "target": "OnPrem",
     "description": "",
-    "version": "1.0.0.7",
+    "version": "1.0.0.14",
     "privacyStatement": "",
     "EULA": "",
     "help": "",
@@ -28,7 +28,7 @@
             "id": "d9cb442a-be20-49a4-a6d6-9ad6a9fbd205",
             "name": "PowerBiMalla",
             "publisher": "Andreu Serra",
-            "version": "1.0.1.0"
+            "version": "1.0.1.21"
         },
         {
             "id": "7a7d3479-e693-4f3d-8336-aac424523186",
@@ -40,11 +40,11 @@
     "screenshots": [],
     "platform": "27.0.0.0",
     "idRanges": [],
-    "application": "26.5.38752.38944",
+    "application": "27.0.0.0",
     "resourceExposurePolicy": {
         "allowDebugging": true,
         "allowDownloadingSource": true,
         "includeSourceInSymbolFile": false
     },
-    "runtime": "15.0"
+    "runtime": "16.0"
 }

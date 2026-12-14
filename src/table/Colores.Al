@@ -80,12 +80,12 @@ table 7001238 Colores
     procedure MakePicture()
     var
         TempBlob: Codeunit "Temp Blob";
-        Bitmap: DotNet Bitmap;
-        Graphics: DotNet Graphics;
-        Color: DotNet Color;
-        ColorTranslator: DotNet ColorTranslator;
-        SolidColorBrush: DotNet SolidBrush;
-        ImageFormat: DotNet ImageFormat;
+        Bitmap: DotNet "Drawing.Bitmap";
+        Graphics: DotNet "Drawing.Graphics";
+        Color: DotNet "Drawing.Color";
+        ColorTranslator: DotNet "Drawing.ColorTranslator";
+        SolidColorBrush: DotNet "Drawing.SolidBrush";
+        ImageFormat: DotNet "Drawing.ImageFormat";
         InStr: InStream;
     begin
         Bitmap := Bitmap.Bitmap(100, 100);

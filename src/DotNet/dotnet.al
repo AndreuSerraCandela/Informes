@@ -38,10 +38,6 @@ dotnet
         {
             //IsControlAddIn = true;
         }
-        type(DocumentFormat.OpenXml.HexBinaryValue; HexBinaryValue)
-        {
-            //IsControlAddIn = true;
-        }
         type(DocumentFormat.OpenXml.Spreadsheet.PatternValues; PatternValues)
         {
 
@@ -56,6 +52,13 @@ dotnet
 
 
     }
+    assembly("DocumentFormat.OpenXml.Framework")
+    {
+        type(DocumentFormat.OpenXml.HexBinaryValue; HexBinaryValue) { }
+        type(DocumentFormat.OpenXml.UInt32Value; UInt32Value) { }
+        type(DocumentFormat.OpenXml.DoubleValue; DoubleValue) { }
+        type(DocumentFormat.OpenXml.StringValue; StringValue) { }
+    }
     assembly(mscorlib)
     {
         type("System.Text.StringBuilder"; TextStringBuilder)
@@ -68,11 +71,6 @@ dotnet
 
     }
 
-    assembly(System.Text.Encoding)
-    {
-        type("System.Text.Encoding"; Encoding)
-        { }
-    }
     assembly("System.IO")
     {
 
@@ -81,11 +79,6 @@ dotnet
         type("System.IO.Stream"; Stream)
         { }
 
-    }
-    assembly("System.IO.FileSystem.Primitives")
-    {
-        type("System.IO.FileMode"; FileMode)
-        { }
     }
     assembly("System.Xml")
     {
@@ -100,8 +93,15 @@ dotnet
     }
     assembly("System.Drawing.Common")
     {
-        type("System.Drawing.Bitmap"; BitMap) { }
-        type("System.Drawing.Graphics"; Graphics) { }
+        type("System.Drawing.Bitmap"; "Drawing.Bitmap") { }
+        type("System.Drawing.Graphics"; "Drawing.Graphics") { }
+        type("System.Drawing.SolidBrush"; "Drawing.SolidBrush") { }
+        type("System.Drawing.Imaging.ImageFormat"; "Drawing.ImageFormat") { }
+    }
+    assembly("System.Drawing.Primitives")
+    {
+        type("System.Drawing.Color"; "Drawing.Color") { }
+        type("System.Drawing.ColorTranslator"; "Drawing.ColorTranslator") { }
     }
 
 

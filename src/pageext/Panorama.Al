@@ -526,30 +526,67 @@ pageextension 93003 PanoramaExt extends "PanoramaBY"
 
     end;
 
-    procedure ProcesarJson(Desde: Date; Hasta: Date; CurrentSchedName: text): JsonObject
+    procedure ProcesarJson(Desde: Date; Hasta: Date; CurrentSchedName: text; IdInforme: Integer): JsonObject
     var
         JsonArray: JsonArray;
-        RecRefSource: RecordRef;
         Control: Codeunit ControlInformes;
-        PeriodType: Enum "Analysis Period Type";
-        DateFilter: Text;
         Esquema: Code[10];
+        Empresas: Record "Empresas Informes";
     begin
         Esquema := CurrentSchedName;
-        SetAccSchedName(Esquema);
-        PeriodType := PeriodType::Year;
-        FindPeriod(Rec, '', PeriodType);
-        Rec.SetRange("Date Filter", Desde, Hasta);
-        DateFilter := Rec.GetFilter(Rec."Date Filter");
-        SetDatefilter(DateFilter);
-        Calcular(CompanyName, Desde, Hasta, Esquema);
         Clear(JsonArray);
-        If Rec.FindSet() then
+        Empresas.SetRange(Id, IdInforme);
+        Empresas.SetRange(Incluir, true);
+        if not Empresas.FindSet() then
+            AddFinancialRows(JsonArray, CompanyName, Desde, Hasta, Esquema, IdInforme)
+        else
             repeat
-                RecRefSource.GetTable(Rec);
-                JsonArray.Add(Control.RecordRefToJsonObject(RecRefSource));
-            until Rec.Next() = 0;
+                AddFinancialRows(JsonArray, Empresas.Empresa, Desde, Hasta, Esquema, IdInforme);
+            until Empresas.Next() = 0;
         exit(Control.WrapJsonDataset(Desde, Hasta, JsonArray));
+    end;
+
+    local procedure AddFinancialRows(
+        var JsonArray: JsonArray;
+        Empresa: Text;
+        Desde: Date;
+        Hasta: Date;
+        Esquema: Code[10];
+        IdInforme: Integer)
+    var
+        JsonRow: JsonObject;
+        RecRefSource: RecordRef;
+        Control: Codeunit ControlInformes;
+        Campos: Record "Columnas Informes";
+        RecTemp: Record "Acc. Schedule Line" temporary;
+        ColumnValues: array[34] of Decimal;
+        ColumnCaptions: array[34] of Text[80];
+    begin
+        Calcular(Empresa, Desde, Hasta, Esquema);
+        Rec.SetRange("Date Filter", Desde, Hasta);
+        SetDatefilter(Rec.GetFilter("Date Filter"));
+        Campos.SetRange(Id, IdInforme);
+        Campos.SetRange(Include, true);
+        if Rec.FindSet() then
+            repeat
+                Clear(ColumnValues);
+                Clear(ColumnCaptions);
+                RecTemp := Rec;
+                DevuelveColumnas(RecTemp, ColumnValues, ColumnCaptions);
+                RecRefSource.GetTable(Rec);
+                JsonRow := Control.RecordRefToJsonObject(RecRefSource);
+                JsonRow.Add('Empresa', Empresa);
+                JsonRow.Add('Resolved_Date_Filter', Rec.GetFilter("Date Filter"));
+                if Campos.FindSet() then
+                    repeat
+                        if (Campos.Funcion = Campos.Funcion::Columna) and
+                           (Campos.Campo > 0) and
+                           (Campos.Campo <= ArrayLen(ColumnValues))
+                        then
+                            JsonRow.Add(Campos.Titulo, ColumnValues[Campos.Campo]);
+                    until Campos.Next() = 0;
+                JsonArray.Add(JsonRow);
+            until Rec.Next() = 0;
     end;
 
     var

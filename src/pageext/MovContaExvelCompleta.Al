@@ -45,6 +45,10 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
         Base64Convert: Codeunit "Base64 Convert";
         PlantillaBase64: Text;
         GlEntry: Record "G/L Entry";
+        EmpresasInformes: Record "Empresas Informes";
+        EmpresasIncluir: Record Company temporary;
+        Empresas: Record Company;
+        FiltroMov: Record "G/L Entry";
 
     begin
 
@@ -114,6 +118,8 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
             "Periodos".Id := Informes.Id;
             Periodos.Periodo := 'Ninguno';
         end;
+        EmpresasInformes.SetRange(Id, Informes.Id);
+        EmpresasInformes.SetRange(Incluir, true);
         repeat
             if ("Periodos".Periodo <> 'Ninguno') then begin
                 iF Periodos.Semana then begin
@@ -130,10 +136,20 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
                     If "Periodos".Hasta <> DF then Hasta := CalcDate("Periodos".Hasta, WorkDate()) else HastaFecha := Calcdate('99A', WorkDate());
                 end;
             end;
-
+            EmpresasIncluir.DeleteAll();
+            if EmpresasInformes.FindSet() then
+                repeat
+                    //If Permiso_Empresas(EmpresasInformes.Empresa,desde,Hasta) Then begin
+                    Empresas.Get(EmpresasInformes.Empresa);
+                    EmpresasIncluir := Empresas;
+                    EmpresasIncluir.Insert();
+                //end;
+                until EmpresasInformes.Next() = 0;
+            FiltroMov.SetView(RecRefTemp.GetView());
+            FiltroMov.SetRange("Posting Date", Desde, Hasta);
 
             If Primero Then begin
-                procesar(true, Desde, Hasta);
+                procesar(true, Desde, Hasta, FiltroMov, EmpresasIncluir);
                 If Rec.FindFirst() then
                     repeat
                         RecRef.GetTable(Rec);
@@ -306,10 +322,8 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
         Informes: Record Informes;
         Filtros: Record "Filtros Informes";
         Campos: Record "Columnas Informes";
-        RecReftemp2: RecordRef;
         RecRef: RecordRef;
         FieldRef: FieldRef;
-        FieldRef2: FieldRef;
         DF: DateFormula;
         DesdeFecha: Date;
         HastaFecha: Date;
@@ -318,10 +332,23 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
         FieldT: FieldType;
         JsonKey: Text;
         Periodos: Record "Periodos Informes";
-        Primero: Boolean;
+        DesdeTotal: Date;
+        HastaTotal: Date;
+        EmpresasInformes: Record "Empresas Informes";
+        EmpresasIncluir: Record Company temporary;
+        Empresas: Record Company;
+        FiltroMov: Record "G/L Entry";
     begin
         if IdInforme = 0 then begin
-            procesar(true, Desde, Hasta);
+            if Empresas.FindSet() then
+                repeat
+                    If Permiso_Empresas(Empresas.Name, desde, Hasta) Then begin
+                        EmpresasIncluir := Empresas;
+                        EmpresasIncluir.Insert();
+                    end;
+                until Empresas.Next() = 0;
+            FiltroMov.SetRange("Posting Date", Desde, Hasta);
+            procesar(true, Desde, Hasta, FiltroMov, EmpresasIncluir);
             Clear(JsonArray);
             If Rec.FindSet() then
                 repeat
@@ -335,7 +362,6 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
         Informes.Get(IdInforme);
         RecRef.Open(17, true);
         RecReftemp.Open(17, true);
-        RecReftemp2.Open(17, true);
 
         Filtros.SetRange(Id, IdInforme);
         If Filtros.FindSet() then
@@ -344,9 +370,15 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
                 HastaFecha := Control.PyCalcFechaFiltro(Filtros.Hasta, true);
                 If Filtros."Fecha Cierre" then HastaFecha := ClosingDate(HastaFecha);
                 FieldRef := RecReftemp.Field(Filtros.Campo);
-                if (Filtros.Desde <> DF) or (Filtros.Hasta <> DF) then
-                    FieldRef.SetRange(DesdeFecha, HastaFecha)
-                else
+                if (Filtros.Desde <> DF) or (Filtros.Hasta <> DF) then begin
+                    FieldRef.SetRange(DesdeFecha, HastaFecha);
+                    if FieldRef.Name = 'Posting Date' then begin
+                        if Desde = 0D then
+                            Desde := DesdeFecha;
+                        if Hasta = 0D then
+                            Hasta := HastaFecha;
+                    end;
+                end else
                     FieldRef.SetFilter(Filtros.Valor);
             until Filtros.Next() = 0;
 
@@ -359,8 +391,9 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
             Periodos.Id := IdInforme;
             Periodos.Periodo := 'Ninguno';
         end;
+        EmpresasInformes.SetRange(Id, IdInforme);
+        EmpresasInformes.SetRange(Incluir, true);
 
-        Primero := true;
         repeat
             if (Periodos.Periodo <> 'Ninguno') then begin
                 if Periodos.Semana then begin
@@ -375,35 +408,35 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
                 end;
             end;
 
-            If Primero then begin
-                procesar(true, Desde, Hasta);
-                If Rec.FindFirst() then
-                    repeat
-                        RecRef.GetTable(Rec);
-                        for Campo := 1 to RecRef.FieldCount do begin
-                            If RecRef.FieldIndex(Campo).Active then begin
-                                FieldRef := RecRef.FieldIndex(Campo);
-                                RecRefTemp.FieldIndex(Campo).Value := FieldRef.Value;
-                                RecReftemp2.FieldIndex(Campo).Value := FieldRef.Value;
-                            end;
+            if (DesdeTotal = 0D) or (Desde < DesdeTotal) then
+                DesdeTotal := Desde;
+            if Hasta > HastaTotal then
+                HastaTotal := Hasta;
+
+            // Cada periodo carga sus propios movimientos (como ExportExcel con el primer destinatario).
+            EmpresasIncluir.DeleteAll();
+            if EmpresasInformes.FindSet() then
+                repeat
+                    //If Permiso_Empresas(EmpresasInformes.Empresa,desde,Hasta) Then begin
+                    Empresas.Get(EmpresasInformes.Empresa);
+                    EmpresasIncluir := Empresas;
+                    EmpresasIncluir.Insert();
+                //end;
+                until EmpresasInformes.Next() = 0;
+            FiltroMov.SetView(RecRefTemp.GetView());
+            FiltroMov.SetRange("Posting Date", Desde, Hasta);
+            procesar(true, Desde, Hasta, FiltroMov, EmpresasIncluir);
+            If Rec.FindFirst() then
+                repeat
+                    RecRef.GetTable(Rec);
+                    for Campo := 1 to RecRef.FieldCount do begin
+                        If RecRef.FieldIndex(Campo).Active then begin
+                            FieldRef := RecRef.FieldIndex(Campo);
+                            RecRefTemp.FieldIndex(Campo).Value := FieldRef.Value;
                         end;
-                        RecReftemp.Insert();
-                        RecReftemp2.Insert();
-                    until Rec.Next() = 0;
-            end else begin
-                FieldRef2 := RecReftemp2.Field(Rec.FieldNo("Posting Date"));
-                FieldRef2.SetRange(Desde, Hasta);
-                if RecReftemp2.FindFirst() then
-                    repeat
-                        for Campo := 1 to RecReftemp2.FieldCount do begin
-                            If RecRef.FieldIndex(Campo).Active then begin
-                                FieldRef := RecReftemp2.FieldIndex(Campo);
-                                RecRefTemp.FieldIndex(Campo).Value := FieldRef.Value;
-                            end;
-                        end;
-                        RecReftemp.Insert();
-                    until RecReftemp2.Next() = 0;
-            end;
+                    end;
+                    if RecReftemp.Insert() then;
+                until Rec.Next() = 0;
 
             if RecReftemp.FindSet() then
                 repeat
@@ -422,12 +455,14 @@ pageextension 93006 MovContaExtCompleta extends "MovContabilidadAll"
                 until RecReftemp.Next() = 0;
 
             RecReftemp.DeleteAll();
-            Primero := false;
         until Periodos.Next() = 0;
 
         RecRef.Close();
-        RecReftemp2.Close();
-        exit(Control.WrapJsonDataset(Desde, Hasta, JsonArray));
+        if DesdeTotal = 0D then
+            DesdeTotal := Desde;
+        if HastaTotal = 0D then
+            HastaTotal := Hasta;
+        exit(Control.WrapJsonDataset(DesdeTotal, HastaTotal, JsonArray));
     end;
 
     local procedure PyValorColumnaInforme(var Campos: Record "Columnas Informes"; var Valor: Variant; var FieldT: FieldType)

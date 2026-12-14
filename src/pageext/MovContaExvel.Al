@@ -133,6 +133,8 @@ pageextension 93001 MovContaExt extends "MovContabilidad"
 
 
             If Primero Then begin
+                FieldRef := RecReftemp.Field(Rec.FieldNo("G/L Account No."));
+                EstablecerFiltroCuenta(FieldRef.GetFilter());
                 procesar(true, Desde, Hasta);
                 If Rec.FindFirst() then
                     repeat
@@ -452,6 +454,9 @@ pageextension 93001 MovContaExt extends "MovContabilidad"
         Valor: Variant;
         FieldT: FieldType;
         JsonKey: Text;
+        Periodos: Record "Periodos Informes";
+        DesdeTotal: Date;
+        HastaTotal: Date;
     begin
         if IdInforme = 0 then begin
             procesar(true, Desde, Hasta);
@@ -476,47 +481,95 @@ pageextension 93001 MovContaExt extends "MovContabilidad"
                 HastaFecha := Control.PyCalcFechaFiltro(Filtros.Hasta, true);
                 If Filtros."Fecha Cierre" then HastaFecha := ClosingDate(HastaFecha);
                 FieldRef := RecReftemp.Field(Filtros.Campo);
-                if (Filtros.Desde <> DF) or (Filtros.Hasta <> DF) then
-                    FieldRef.SetRange(DesdeFecha, HastaFecha)
-                else
+                if (Filtros.Desde <> DF) or (Filtros.Hasta <> DF) then begin
+                    FieldRef.SetRange(DesdeFecha, HastaFecha);
+                    if FieldRef.Name = 'Posting Date' then begin
+                        if Desde = 0D then
+                            Desde := DesdeFecha;
+                        if Hasta = 0D then
+                            Hasta := HastaFecha;
+                    end;
+                end else
                     FieldRef.SetFilter(Filtros.Valor);
             until Filtros.Next() = 0;
 
         Campos.SetRange(Id, IdInforme);
         Campos.SetRange(Include, true);
 
-        procesar(true, Desde, Hasta);
-        RecReftemp.DeleteAll();
-        If Rec.FindSet() then
-            repeat
-                RecRefLocal.GetTable(Rec);
-                for Campo := 1 to RecRefLocal.FieldCount do begin
-                    If RecRefLocal.FieldIndex(Campo).Active then begin
-                        FieldRef := RecRefLocal.FieldIndex(Campo);
-                        RecReftemp.FieldIndex(Campo).Value := FieldRef.Value;
-                    end;
-                end;
-                RecReftemp.Insert();
-            until Rec.Next() = 0;
+        Periodos.SetRange(Id, IdInforme);
+        If not Periodos.FindFirst() then begin
+            Periodos.Init();
+            Periodos.Id := IdInforme;
+            Periodos.Periodo := 'Ninguno';
+        end;
 
-        if RecReftemp.FindSet() then
-            repeat
-                Clear(JsonRow);
-                if Campos.FindSet() then
-                    repeat
-                        PyValorColumnaInforme(Campos, Valor, FieldT);
-                        JsonKey := Campos.Titulo;
-                        if JsonKey = '' then
-                            JsonKey := Campos."Field Name";
-                        if JsonKey = '' then
-                            JsonKey := Format(Campos.Orden);
-                        Control.AddVariantToJsonObject(JsonRow, JsonKey, Valor, FieldT);
-                    until Campos.Next() = 0;
-                JsonArray.Add(JsonRow);
-            until RecReftemp.Next() = 0;
+        repeat
+            if (Periodos.Periodo <> 'Ninguno') then begin
+                if Periodos.Semana then begin
+                    HastaFecha := CalcDate(Format(Periodos.Hasta) + '+' + Format(Control.Semana(WorkDate())) + 'S', WorkDate());
+                    If Periodos.Desde <> DF then
+                        DesdeFecha := CalcDate(Format(Periodos.Desde) + '+' + Format(Control.Semana(WorkDate())) + 'S', WorkDate());
+                    FieldRef := RecReftemp.Field(Periodos.Campo);
+                    if (Periodos.Desde <> DF) or (Periodos.Hasta <> DF) then
+                        FieldRef.SetRange(DesdeFecha, HastaFecha);
+                end else begin
+                    If Periodos.Desde <> DF then
+                        Desde := CalcDate(Periodos.Desde, WorkDate())
+                    else
+                        DesdeFecha := 0D;
+                    If Periodos.Hasta <> DF then
+                        Hasta := CalcDate(Periodos.Hasta, WorkDate())
+                    else
+                        HastaFecha := CalcDate('99A', WorkDate());
+                end;
+            end;
+
+            if (DesdeTotal = 0D) or (Desde < DesdeTotal) then
+                DesdeTotal := Desde;
+            if Hasta > HastaTotal then
+                HastaTotal := Hasta;
+
+            // Cada periodo carga sus propios movimientos (como ExportExcel con el primer destinatario).
+            FieldRef := RecReftemp.Field(Rec.FieldNo("G/L Account No."));
+            EstablecerFiltroCuenta(FieldRef.GetFilter());
+            procesar(true, Desde, Hasta);
+            If Rec.FindFirst() then
+                repeat
+                    RecRefLocal.GetTable(Rec);
+                    for Campo := 1 to RecRefLocal.FieldCount do begin
+                        If RecRefLocal.FieldIndex(Campo).Active then begin
+                            FieldRef := RecRefLocal.FieldIndex(Campo);
+                            RecReftemp.FieldIndex(Campo).Value := FieldRef.Value;
+                        end;
+                    end;
+                    if RecReftemp.Insert() then;
+                until Rec.Next() = 0;
+
+            if RecReftemp.FindSet() then
+                repeat
+                    Clear(JsonRow);
+                    if Campos.FindSet() then
+                        repeat
+                            PyValorColumnaInforme(Campos, Valor, FieldT);
+                            JsonKey := Campos.Titulo;
+                            if JsonKey = '' then
+                                JsonKey := Campos."Field Name";
+                            if JsonKey = '' then
+                                JsonKey := Format(Campos.Orden);
+                            Control.AddVariantToJsonObject(JsonRow, JsonKey, Valor, FieldT);
+                        until Campos.Next() = 0;
+                    JsonArray.Add(JsonRow);
+                until RecReftemp.Next() = 0;
+
+            RecReftemp.DeleteAll();
+        until Periodos.Next() = 0;
 
         RecRefLocal.Close();
-        exit(Control.WrapJsonDataset(Desde, Hasta, JsonArray));
+        if DesdeTotal = 0D then
+            DesdeTotal := Desde;
+        if HastaTotal = 0D then
+            HastaTotal := Hasta;
+        exit(Control.WrapJsonDataset(DesdeTotal, HastaTotal, JsonArray));
     end;
 
     local procedure PyValorColumnaInforme(var Campos: Record "Columnas Informes"; var Valor: Variant; var FieldT: FieldType)

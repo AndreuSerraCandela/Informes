@@ -2262,6 +2262,8 @@ Codeunit 7001130 ControlInformes
         FechaTexto: Text;
         Desde: Date;
         Hasta: Date;
+        FechaTrabajo: Date;
+        FechaTrabajoAnterior: Date;
         TipoInforme: Text;
         JsonTextResult: Text;
         IdInforme: Integer;
@@ -2275,16 +2277,26 @@ Codeunit 7001130 ControlInformes
     begin
         If (JsonText = '') or not JsonObj.ReadFrom(JsonText) then
             Error('JSON inválido o vacío');
-        if not JsonObj.Get('Desde', JsonToken) then
-            Error('Desde no encontrado');
-        FechaTexto := JsonToken.AsValue().AsText();
-        if not Evaluate(Desde, FechaTexto) then
-            Error('Desde no válido');
-        if not JsonObj.Get('Hasta', JsonToken) then
-            Error('Hasta no encontrado');
-        FechaTexto := JsonToken.AsValue().AsText();
-        if not Evaluate(Hasta, FechaTexto) then
-            Error('Hasta no válido');
+        Desde := 0D;
+        Hasta := 0D;
+        if JsonObj.Get('Desde', JsonToken) then begin
+            FechaTexto := JsonToken.AsValue().AsText();
+            if FechaTexto <> '' then
+                if not Evaluate(Desde, FechaTexto) then
+                    Error('Desde no válido');
+        end;
+        if JsonObj.Get('Hasta', JsonToken) then begin
+            FechaTexto := JsonToken.AsValue().AsText();
+            if FechaTexto <> '' then
+                if not Evaluate(Hasta, FechaTexto) then
+                    Error('Hasta no válido');
+        end;
+        if JsonObj.Get('WorkDate', JsonToken) then begin
+            FechaTexto := JsonToken.AsValue().AsText();
+            if FechaTexto <> '' then
+                if not Evaluate(FechaTrabajo, FechaTexto) then
+                    Error('WorkDate no válido');
+        end;
         if not JsonObj.Get('TipoInforme', JsonToken) then
             Error('TipoInforme no encontrado');
         TipoInforme := JsonToken.AsValue().AsText();
@@ -2292,8 +2304,13 @@ Codeunit 7001130 ControlInformes
         if JsonObj.Get('IdInforme', JsonToken) then
             if not Evaluate(IdInforme, JsonToken.AsValue().AsText()) then
                 IdInforme := 0;
+        if (IdInforme = 0) and ((Desde = 0D) or (Hasta = 0D)) then
+            Error('Desde y Hasta son obligatorios si no se indica IdInforme');
         if JsonObj.Get('CurrentSchedName', JsonToken) then
             CurrentSchedName := JsonToken.AsValue().AsText();
+        FechaTrabajoAnterior := WorkDate();
+        if FechaTrabajo <> 0D then
+            WorkDate(FechaTrabajo);
         case TipoInforme Of
             'Contratos x Empresa':
                 begin
@@ -2328,7 +2345,7 @@ Codeunit 7001130 ControlInformes
             'Informes Financieros':
                 begin
                     Clear(Panrorama);
-                    JsonResult := Panrorama.ProcesarJson(Desde, Hasta, CurrentSchedName);
+                    JsonResult := Panrorama.ProcesarJson(Desde, Hasta, CurrentSchedName, IdInforme);
 
                 end;
             'Saldo InterEmpresas':
@@ -2338,6 +2355,7 @@ Codeunit 7001130 ControlInformes
                 end;
 
         end;
+        WorkDate(FechaTrabajoAnterior);
         JsonResult.WriteTo(JsonTextResult);
         exit(JsonTextResult);
     end;
@@ -2629,6 +2647,21 @@ Codeunit 7001130 ControlInformes
         exit(JsonObj);
     end;
 
+    procedure PyDateFormulaToJson(Formula: DateFormula): Text
+    var
+        DF: DateFormula;
+        T: Text;
+    begin
+        if Formula = DF then
+            exit('');
+        T := DelChr(Format(Formula), '=', ' ');
+        if T = '' then
+            exit('');
+        if (StrLen(T) >= 2) and (T[1] = '<') and (T[StrLen(T)] = '>') then
+            exit(T);
+        exit('<' + T + '>');
+    end;
+
     local procedure PyFiltrosToJson(IdInforme: Integer): JsonArray
     var
         Filtro: Record "Filtros Informes";
@@ -2642,8 +2675,8 @@ Codeunit 7001130 ControlInformes
                 Clear(JsonObj);
                 JsonObj.Add('campo', Filtro.Campo);
                 JsonObj.Add('valor', Filtro.Valor);
-                JsonObj.Add('desde', Format(Filtro.Desde));
-                JsonObj.Add('hasta', Format(Filtro.Hasta));
+                JsonObj.Add('desde', PyDateFormulaToJson(Filtro.Desde));
+                JsonObj.Add('hasta', PyDateFormulaToJson(Filtro.Hasta));
                 JsonObj.Add('fechaCierre', Filtro."Fecha Cierre");
                 JsonArray.Add(JsonObj);
             until Filtro.Next() = 0;
@@ -2709,14 +2742,14 @@ Codeunit 7001130 ControlInformes
                 JsonObj.Add('campo', Periodo.Campo);
                 JsonObj.Add('titulo', Periodo.Titulo);
                 JsonObj.Add('fieldName', Periodo."Field Name");
-                JsonObj.Add('desde', Format(Periodo.Desde));
-                JsonObj.Add('hasta', Format(Periodo.Hasta));
+                JsonObj.Add('desde', PyDateFormulaToJson(Periodo.Desde));
+                JsonObj.Add('hasta', PyDateFormulaToJson(Periodo.Hasta));
                 JsonObj.Add('semana', Periodo.Semana);
                 JsonObj.Add('campo2', Periodo.Campo2);
                 JsonObj.Add('titulo2', Periodo.Titulo2);
                 JsonObj.Add('fieldName2', Periodo."Field Name2");
-                JsonObj.Add('desde2', Format(Periodo.Desde2));
-                JsonObj.Add('hasta2', Format(Periodo.Hasta2));
+                JsonObj.Add('desde2', PyDateFormulaToJson(Periodo.Desde2));
+                JsonObj.Add('hasta2', PyDateFormulaToJson(Periodo.Hasta2));
                 JsonObj.Add('semana2', Periodo.Semana2);
                 JsonArray.Add(JsonObj);
             until Periodo.Next() = 0;
